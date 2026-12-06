@@ -10,14 +10,20 @@ functions/lib/
 .env
 .env.local
 .env.*.local
+functions/.env
+functions/.env.*
 
-# Firebase
+# Firebase & Service Account Secrets (NEVER commit)
 .firebase/
 firebase-debug.log
 firestore-debug.log
 ui-debug.log
 pubsub-debug.log
 database-debug.log
+*firebase-adminsdk*.json
+*serviceAccount*.json
+*service-account*.json
+.runtimeconfig.json
 
 # Testing
 coverage/
