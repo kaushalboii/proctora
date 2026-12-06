@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Plus, Upload, Edit, Trash2, CheckCircle2 } from 'lucide-react';
+import { Plus, Upload, Edit, Trash2, CheckCircle2, Sparkles } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useToast } from '@/components/ui/toast';
 import { questionService } from '@/services/questions/questionService';
+import { seedStarterExamSuite } from '@/services/demo/starterContent';
 import { questionFormSchema, QuestionFormInput } from '@/schemas';
 import { QuestionDifficulty, QuestionItem, SUBJECTS } from '@/types';
 import { parseQuestionsCsv } from '@/utils/csv';
@@ -236,6 +237,22 @@ export const AdminQuestionBankPage: React.FC = () => {
               className="hidden"
               onChange={handleCsvUpload}
             />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                const res = await seedStarterExamSuite();
+                toast({
+                  title: 'Starter Questions & Exam Synced',
+                  description: `Added ${res.questionsAdded} question(s) and ${res.examsCreated} exam(s).`,
+                  variant: 'success',
+                });
+                loadQuestions();
+              }}
+            >
+              <Sparkles className="h-4 w-4 text-[#2563EB]" />
+              Load Starter Questions
+            </Button>
             <Button
               variant="outline"
               size="sm"

@@ -11,6 +11,7 @@ import {
   HelpCircle,
   Award,
   ArrowRight,
+  Sparkles,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -30,21 +31,25 @@ import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/components/ui/toast';
 import { examService } from '@/services/exams/examService';
 import { studentService } from '@/services/students/studentService';
 import { resultService } from '@/services/results/resultService';
+import { seedStarterExamSuite } from '@/services/demo/starterContent';
 import { Exam, ExamResult, Submission, UserProfile } from '@/types';
 import { formatDateShort, formatDateTime } from '@/utils/format';
 
 export const AdminDashboardPage: React.FC = () => {
   const { backendMode } = useAuth();
+  const { toast } = useToast();
   const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
   const [students, setStudents] = useState<UserProfile[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [results, setResults] = useState<ExamResult[]>([]);
 
-  useEffect(() => {
+  const loadDashboard = () => {
     Promise.all([
       studentService.listStudents(),
       examService.listExamsForAdmin(),
@@ -58,7 +63,32 @@ export const AdminDashboardPage: React.FC = () => {
         setResults(res);
       })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadDashboard();
   }, []);
+
+  const handleSeedStarter = async () => {
+    setSeeding(true);
+    try {
+      const res = await seedStarterExamSuite();
+      toast({
+        title: 'Starter Questions & Exams Ready',
+        description: `Added ${res.questionsAdded} question(s) and ${res.examsCreated} live examination(s).`,
+        variant: 'success',
+      });
+      loadDashboard();
+    } catch (err) {
+      toast({
+        title: 'Unable to seed starter content',
+        description: err instanceof Error ? err.message : 'Check Firestore permissions.',
+        variant: 'error',
+      });
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   const now = Date.now();
   const activeExams = exams.filter(
@@ -120,6 +150,18 @@ export const AdminDashboardPage: React.FC = () => {
             {backendMode === 'demo' && <Badge variant="warning">Sample Data Active</Badge>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {exams.length === 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleSeedStarter}
+                disabled={seeding}
+              >
+                <Sparkles className="h-4 w-4 text-[#2563EB]" />
+                {seeding ? 'Creating Starter Exams...' : 'Seed Starter Questions & Exam'}
+              </Button>
+            )}
             <Button asChild variant="primary" size="sm">
               <Link to="/admin/exams/create">
                 <PlusCircle className="h-4 w-4" />

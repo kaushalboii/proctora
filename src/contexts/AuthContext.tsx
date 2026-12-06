@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured, useEmulators } from '@/services/firebase/config';
 import { authService, LoginPayload, RegisterPayload } from '@/services/auth/authService';
 import { UserProfile } from '@/types';
@@ -31,8 +31,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!db || !auth?.currentUser) return null;
     const tokenRes = await auth.currentUser.getIdTokenResult();
     const claimRole = tokenRes.claims.role === 'admin' ? 'admin' : 'student';
-    const snap = await getDoc(doc(db, 'users', uid));
-    if (!snap.exists()) return null;
+    let snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) {
+      if (claimRole === 'admin') return null;
+      const email = auth.currentUser.email ?? '';
+      const fallbackName = auth.currentUser.displayName || email.split('@')[0] || 'Student';
+      await setDoc(doc(db, 'users', uid), {
+        uid,
+        fullName: fallbackName,
+        email,
+        studentId: `STU-${uid.slice(0, 6).toUpperCase()}`,
+        department: 'Computer Science',
+        role: 'student',
+        accountStatus: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      snap = await getDoc(doc(db, 'users', uid));
+      if (!snap.exists()) return null;
+    }
     const data = snap.data();
     const role = claimRole === 'admin' && data.role === 'admin' ? 'admin' : 'student';
     return {

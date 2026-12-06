@@ -169,13 +169,33 @@ export const authService = {
         const tokenRes = await cred.user.getIdTokenResult(true);
         const claimRole: UserRole = tokenRes.claims.role === 'admin' ? 'admin' : 'student';
 
-        const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+        let userSnap = await getDoc(doc(db, 'users', cred.user.uid));
         if (!userSnap.exists()) {
-          await signOut(auth);
-          throw new Error('User profile record not found.');
+          if (claimRole === 'admin') {
+            await signOut(auth);
+            throw new Error('Administrator Firestore profile missing. Run seed:admin.');
+          }
+          // Auto-initialize student profile for users created via Firebase Console
+          const emailPrefix = (cred.user.email ?? 'student').split('@')[0];
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            uid: cred.user.uid,
+            fullName: cred.user.displayName || emailPrefix,
+            email: cred.user.email ?? payload.email,
+            studentId: `STU-${cred.user.uid.slice(0, 6).toUpperCase()}`,
+            department: 'Computer Science',
+            role: 'student',
+            accountStatus: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          userSnap = await getDoc(doc(db, 'users', cred.user.uid));
         }
 
         const data = userSnap.data();
+        if (!data) {
+          await signOut(auth);
+          throw new Error('User profile record not found.');
+        }
         if (data.accountStatus !== 'active') {
           await signOut(auth);
           throw new Error('Your account is currently inactive or suspended.');
