@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -33,7 +33,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/utils/cn';
-import { NotificationItem } from '@/types';
+import { LiveNotification, notificationService } from '@/services/notifications/notificationService';
 
 interface NavGroup {
   groupLabel: string;
@@ -102,27 +102,18 @@ export const AppShell: React.FC<AppShellProps> = ({
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([
-    {
-      id: 'n1',
-      title: 'PROCTORA Security Active',
-      message: 'Server-authoritative deadlines and isolated answer keys are enabled.',
-      time: 'Just now',
-      read: false,
-      type: 'info',
-    },
-    {
-      id: 'n2',
-      title: 'Cloud Assessment Sync',
-      message:
-        user?.role === 'admin'
-          ? 'Examination statistics and audit logs are up to date.'
-          : 'Check your available examinations and upcoming schedules.',
-      time: 'Today',
-      read: false,
-      type: 'success',
-    },
-  ]);
+  const [notifications, setNotifications] = useState<LiveNotification[]>([]);
+
+  const loadNotifications = useCallback(() => {
+    if (!user) return;
+    notificationService.listNotifications(user).then(setNotifications);
+  }, [user]);
+
+  useEffect(() => {
+    loadNotifications();
+    const timer = window.setInterval(loadNotifications, 30000);
+    return () => window.clearInterval(timer);
+  }, [loadNotifications, location.pathname]);
 
   const navGroups = user?.role === 'admin' ? ADMIN_NAV : STUDENT_NAV;
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -338,26 +329,62 @@ export const AppShell: React.FC<AppShellProps> = ({
               <DropdownMenuContent align="end" className="w-80">
                 <div className="flex items-center justify-between px-2.5 py-2">
                   <DropdownMenuLabel className="p-0">PROCTORA Notifications</DropdownMenuLabel>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-                    }
-                    className="text-xs font-medium text-[#2563EB] hover:underline"
-                  >
-                    Mark all read
-                  </button>
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (user) {
+                          notificationService.markAllRead(
+                            user.uid,
+                            notifications.map((n) => n.id)
+                          );
+                        }
+                        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                      }}
+                      className="text-xs font-medium text-[#2563EB] hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
                 </div>
                 <DropdownMenuSeparator />
-                {notifications.map((n) => (
-                  <div key={n.id} className="px-3 py-2.5 border-b last:border-0 border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-slate-900">{n.title}</p>
-                      <span className="text-[10px] text-slate-400">{n.time}</span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-600">{n.message}</p>
+                {notifications.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-slate-500">
+                    No new notifications right now.
                   </div>
-                ))}
+                ) : (
+                  <div className="max-h-80 overflow-y-auto">
+                    {notifications.map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          if (user) notificationService.markRead(user.uid, n.id);
+                          setNotifications((prev) =>
+                            prev.map((item) =>
+                              item.id === n.id ? { ...item, read: true } : item
+                            )
+                          );
+                          if (n.linkTo) navigate(n.linkTo);
+                        }}
+                        className={`w-full text-left px-3 py-2.5 border-b last:border-0 border-slate-100 hover:bg-slate-50 transition-colors ${
+                          !n.read ? 'bg-blue-50/40' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                            {!n.read && (
+                              <span className="h-2 w-2 rounded-full bg-[#2563EB] shrink-0" />
+                            )}
+                            {n.title}
+                          </p>
+                          <span className="text-[10px] text-slate-400 shrink-0">{n.time}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-600">{n.message}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 

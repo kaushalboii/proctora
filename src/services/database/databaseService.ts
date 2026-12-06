@@ -66,58 +66,61 @@ export const databaseService = {
 
   async getCollectionStats(): Promise<CollectionOverview[]> {
     if (isFirebaseConfigured && db) {
-      const [users, exams, qBank, attempts, submissions, results, logs] = await Promise.all([
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'exams')),
-        getDocs(collection(db, 'questionBanks')),
-        getDocs(collection(db, 'examAttempts')),
-        getDocs(collection(db, 'submissions')),
-        getDocs(collection(db, 'results')),
-        getDocs(collection(db, 'auditLogs')),
+      const firestore = db;
+      const settled = await Promise.allSettled([
+        getDocs(collection(firestore, 'users')),
+        getDocs(collection(firestore, 'exams')),
+        getDocs(collection(firestore, 'questionBanks')),
+        getDocs(collection(firestore, 'examAttempts')),
+        getDocs(collection(firestore, 'submissions')),
+        getDocs(collection(firestore, 'results')),
+        getDocs(collection(firestore, 'auditLogs')),
       ]);
+      const getCount = (idx: number) =>
+        settled[idx].status === 'fulfilled' ? settled[idx].value.size : 0;
 
       return [
         {
           collection: 'users',
-          count: users.size,
+          count: getCount(0),
           accessPolicy: 'Owner Read / Admin Read+Write / Role Protected',
           purpose: 'Student & Administrator institutional profiles',
         },
         {
           collection: 'exams',
-          count: exams.size,
+          count: getCount(1),
           accessPolicy: 'Assigned Students Read / Admin Write',
           purpose: 'Examination metadata, schedules & settings',
         },
         {
           collection: 'questionBanks',
-          count: qBank.size,
+          count: getCount(2),
           accessPolicy: 'Admin Only (Answer keys isolated)',
           purpose: 'Master repository of MCQ items & explanations',
         },
         {
           collection: 'examAttempts',
-          count: attempts.size,
-          accessPolicy: 'Owner Read / Cloud Functions Write Only',
-          purpose: 'Server-authoritative attempt deadlines & autosaved answers',
+          count: getCount(3),
+          accessPolicy: 'Owner Read / Student Active Write / Admin Full',
+          purpose: 'Attempt deadlines & autosaved answers',
         },
         {
           collection: 'submissions',
-          count: submissions.size,
-          accessPolicy: 'Owner Read / Cloud Functions Write Only',
-          purpose: 'Immutable finalized student answer sheets',
+          count: getCount(4),
+          accessPolicy: 'Owner Read / Immutable Submission / Admin Evaluate',
+          purpose: 'Finalized student answer sheets',
         },
         {
           collection: 'results',
-          count: results.size,
-          accessPolicy: 'Owner Read (Published only) / Cloud Functions Write Only',
-          purpose: 'Server-evaluated scores & pass/fail records',
+          count: getCount(5),
+          accessPolicy: 'Owner Read (Published only) / Admin Write',
+          purpose: 'Evaluated scores & pass/fail records',
         },
         {
           collection: 'auditLogs',
-          count: logs.size,
-          accessPolicy: 'Admin Read / Cloud Functions Write Only',
-          purpose: 'Tamper-resistant security & operational event trail',
+          count: getCount(6),
+          accessPolicy: 'Admin Read / Event Trail',
+          purpose: 'Security & operational event trail',
         },
       ];
     }

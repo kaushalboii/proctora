@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { studentRegistrationSchema, loginSchema, examStep2Schema } from '@/schemas';
 import { parseQuestionsCsv } from '@/utils/csv';
 import { formatCountdown } from '@/utils/format';
+import { DEPARTMENT_QUESTIONS } from '@/services/demo/starterContent';
+import { DEPARTMENTS } from '@/types';
 
 describe('PROCTORA Validation Schemas & Utilities', () => {
   it('validates strong student registration input and rejects mismatched passwords', () => {
@@ -63,5 +65,18 @@ describe('PROCTORA Validation Schemas & Utilities', () => {
   it('formats countdown timers cleanly', () => {
     expect(formatCountdown(65)).toBe('01:05');
     expect(formatCountdown(3661)).toBe('01:01:01');
+  });
+
+  it('provides an equal number of questions (5) and valid answer keys for every department', () => {
+    for (const dept of DEPARTMENTS) {
+      const deptQs = DEPARTMENT_QUESTIONS.filter((q) => q.department === dept);
+      expect(deptQs).toHaveLength(5);
+      for (const q of deptQs) {
+        expect(q.options).toHaveLength(4);
+        expect(q.correctAnswer).toBeGreaterThanOrEqual(0);
+        expect(q.correctAnswer).toBeLessThanOrEqual(3);
+        expect(q.explanation.length).toBeGreaterThan(5);
+      }
+    }
   });
 });

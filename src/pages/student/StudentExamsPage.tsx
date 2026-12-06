@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/select';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { EmptyState } from '@/components/common/EmptyState';
+import { ErrorState } from '@/components/common/ErrorState';
 import { useAuth } from '@/contexts/AuthContext';
 import { examService } from '@/services/exams/examService';
 import { Exam, SUBJECTS } from '@/types';
@@ -26,10 +27,19 @@ export const StudentExamsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [availFilter, setAvailFilter] = useState('all');
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadExams = () => {
+    if (!user) return;
+    setLoadError(null);
+    examService
+      .listExamsForStudent(user.uid, user.department)
+      .then(setExams)
+      .catch((err) => setLoadError(err instanceof Error ? err.message : 'Unable to load exams.'));
+  };
 
   useEffect(() => {
-    if (!user) return;
-    examService.listExamsForStudent(user.uid, user.department).then(setExams);
+    loadExams();
   }, [user]);
 
   const filtered = useMemo(() => {
@@ -80,7 +90,9 @@ export const StudentExamsPage: React.FC = () => {
         </div>
       }
     >
-      {filtered.length === 0 ? (
+      {loadError ? (
+        <ErrorState title="Unable to load examinations" message={loadError} onRetry={loadExams} />
+      ) : filtered.length === 0 ? (
         <EmptyState
           title="No examinations found"
           description="No assigned examinations match your current search or filters."

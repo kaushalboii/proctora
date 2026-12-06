@@ -243,7 +243,7 @@ export const AdminQuestionBankPage: React.FC = () => {
               onClick={async () => {
                 const res = await seedStarterExamSuite();
                 toast({
-                  title: 'Starter Questions & Exam Synced',
+                  title: 'All 6 Department Question Sets Synced',
                   description: `Added ${res.questionsAdded} question(s) and ${res.examsCreated} exam(s).`,
                   variant: 'success',
                 });
@@ -251,7 +251,7 @@ export const AdminQuestionBankPage: React.FC = () => {
               }}
             >
               <Sparkles className="h-4 w-4 text-[#2563EB]" />
-              Load Starter Questions
+              Seed All 6 Depts (5 Qs/Dept)
             </Button>
             <Button
               variant="outline"

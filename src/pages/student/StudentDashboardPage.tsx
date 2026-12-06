@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { EmptyState } from '@/components/common/EmptyState';
+import { ErrorState } from '@/components/common/ErrorState';
 import { useAuth } from '@/contexts/AuthContext';
 import { examService } from '@/services/exams/examService';
 import { resultService } from '@/services/results/resultService';
@@ -44,18 +45,28 @@ export const StudentDashboardPage: React.FC = () => {
   const [results, setResults] = useState<ExamResult[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadStudentData = () => {
     if (!user) return;
+    setLoadError(null);
     Promise.all([
       examService.listExamsForStudent(user.uid, user.department),
       examService.listAttemptsForStudent(user.uid),
       resultService.listResultsForStudent(user.uid),
-    ]).then(([ex, att, res]) => {
-      setExams(ex);
-      setAttempts(att);
-      setResults(res);
-    });
+    ])
+      .then(([ex, att, res]) => {
+        setExams(ex);
+        setAttempts(att);
+        setResults(res);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
+      });
+  };
+
+  useEffect(() => {
+    loadStudentData();
   }, [user]);
 
   const nowMs = Date.now();
@@ -87,6 +98,13 @@ export const StudentDashboardPage: React.FC = () => {
       onSearchChange={setSearch}
       searchPlaceholder="Search examinations..."
     >
+      {loadError && (
+        <ErrorState
+          title="Unable to load live Firestore data"
+          message={loadError}
+          onRetry={loadStudentData}
+        />
+      )}
       {/* Welcome & Profile Summary Banner */}
       <Card>
         <CardContent className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">

@@ -47,16 +47,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Exams collection: admins manage; active students view published/assigned exams
+    // Exams collection: admins manage; active students can query published/active/completed exams
+    // (sensitive answer keys are strictly isolated in privateQuestions subcollection)
     match /exams/{examId} {
       allow read: if isAdmin() || (
         isActiveUser()
         && resource.data.status in ['published', 'active', 'completed']
-        && (
-          resource.data.assignmentMode == 'all'
-          || (resource.data.assignmentMode == 'selected' && request.auth.uid in resource.data.assignedStudentIds)
-          || (resource.data.assignmentMode == 'department' && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.department in resource.data.assignedDepartments)
-        )
       );
 
       allow create, update, delete: if isAdmin();

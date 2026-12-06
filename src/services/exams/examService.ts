@@ -105,6 +105,7 @@ export const examService = {
   },
 
   async listExamsForStudent(uid: string, department: string): Promise<Exam[]> {
+    const normDept = department.trim().toLowerCase();
     if (isFirebaseConfigured && db) {
       const snap = await getDocs(
         query(collection(db, 'exams'), where('status', 'in', ['published', 'active', 'completed']))
@@ -115,7 +116,9 @@ export const examService = {
           (e) =>
             e.assignmentMode === 'all' ||
             (e.assignmentMode === 'selected' && e.assignedStudentIds.includes(uid)) ||
-            (e.assignmentMode === 'department' && e.assignedDepartments.includes(department))
+            (e.assignmentMode === 'department' &&
+              (e.assignedDepartments.some((d) => d.trim().toLowerCase() === normDept) ||
+                e.department.trim().toLowerCase() === normDept))
         );
     }
     const state = loadDemoState();
@@ -124,7 +127,9 @@ export const examService = {
         ['published', 'active', 'completed'].includes(e.status) &&
         (e.assignmentMode === 'all' ||
           (e.assignmentMode === 'selected' && e.assignedStudentIds.includes(uid)) ||
-          (e.assignmentMode === 'department' && e.assignedDepartments.includes(department)))
+          (e.assignmentMode === 'department' &&
+            (e.assignedDepartments.some((d) => d.trim().toLowerCase() === normDept) ||
+              e.department.trim().toLowerCase() === normDept)))
     );
   },
 
@@ -354,13 +359,31 @@ export const examService = {
     }
 
     if (isFirebaseConfigured && db) {
-      if (status === 'published') {
-        const qSnap = await getDocs(collection(db, 'exams', examId, 'privateQuestions'));
-        if (qSnap.empty) {
-          throw new Error('Add at least one question before publishing.');
-        }
+      const firestore = db;
+      const privSnap = await getDocs(collection(firestore, 'exams', examId, 'privateQuestions'));
+      if (status === 'published' && privSnap.empty) {
+        throw new Error('Add at least one question before publishing.');
       }
-      await updateDoc(doc(db, 'exams', examId), { status, updatedAt: serverTimestamp() });
+      const batch = writeBatch(firestore);
+      // Ensure sanitized studentQuestions stay synced whenever an exam is published
+      if (status === 'published') {
+        privSnap.docs.forEach((qd, idx) => {
+          const q = qd.data() as QuestionItem;
+          const qId = q.questionId || qd.id;
+          batch.set(doc(firestore, 'exams', examId, 'studentQuestions', qId), {
+            questionId: qId,
+            questionText: q.questionText,
+            options: q.options,
+            marks: q.marks,
+            subject: q.subject,
+            topic: q.topic,
+            difficulty: q.difficulty,
+            order: q.order ?? idx,
+          });
+        });
+      }
+      batch.update(doc(firestore, 'exams', examId), { status, updatedAt: serverTimestamp() });
+      await batch.commit();
       return;
     }
 
@@ -620,11 +643,29 @@ export const examService = {
       if (!examSnap.exists()) throw new Error('Examination not found.');
       const exam = mapExamDoc(examSnap.id, examSnap.data());
 
-      // Reads sanitized studentQuestions (never privateQuestions!)
-      const qSnap = await getDocs(
-        query(collection(db, 'exams', exam.examId, 'studentQuestions'), orderBy('order', 'asc'))
-      );
-      let sanitized: SanitizedQuestion[] = qSnap.docs.map((d) => d.data() as SanitizedQuestion);
+      // Reads sanitized studentQuestions (never privateQuestions!) without dropping docs missing order
+      const qSnap = await getDocs(collection(db, 'exams', exam.examId, 'studentQuestions'));
+      let sanitized: SanitizedQuestion[] = qSnap.docs
+        .map((d, idx) => {
+          const data = d.data() as Partial<SanitizedQuestion>;
+          return {
+            questionId: data.questionId ?? d.id,
+            subject: data.subject ?? exam.subject,
+            topic: data.topic ?? 'General',
+            difficulty: data.difficulty ?? 'medium',
+            questionText: data.questionText ?? '',
+            options: (data.options ?? ['', '', '', '']) as [string, string, string, string],
+            marks: Number(data.marks ?? 5),
+            order: typeof data.order === 'number' ? data.order : idx,
+          };
+        })
+        .sort((a, b) => a.order - b.order);
+
+      if (sanitized.length === 0) {
+        throw new Error(
+          'Questions for this examination are not synced yet. Ask the administrator to re-publish or seed the exam.'
+        );
+      }
       if (exam.settings.randomizeQuestions) {
         sanitized = [...sanitized].sort((a, b) =>
           (a.questionId + attemptId).localeCompare(b.questionId + attemptId)

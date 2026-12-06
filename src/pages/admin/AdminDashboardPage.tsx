@@ -150,7 +150,7 @@ export const AdminDashboardPage: React.FC = () => {
             {backendMode === 'demo' && <Badge variant="warning">Sample Data Active</Badge>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {exams.length === 0 && (
+            {exams.length < 7 && (
               <Button
                 type="button"
                 variant="outline"
@@ -159,7 +159,7 @@ export const AdminDashboardPage: React.FC = () => {
                 disabled={seeding}
               >
                 <Sparkles className="h-4 w-4 text-[#2563EB]" />
-                {seeding ? 'Creating Starter Exams...' : 'Seed Starter Questions & Exam'}
+                {seeding ? 'Seeding All Departments...' : 'Seed Dept Exams (5 Qs/Dept)'}
               </Button>
             )}
             <Button asChild variant="primary" size="sm">

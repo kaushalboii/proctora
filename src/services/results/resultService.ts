@@ -85,6 +85,26 @@ export const resultService = {
     return [...state.submissions];
   },
 
+  async listSubmissionsForStudent(studentUid: string): Promise<Submission[]> {
+    if (isFirebaseConfigured && db) {
+      const snap = await getDocs(
+        query(collection(db, 'submissions'), where('studentId', '==', studentUid))
+      );
+      return snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            ...(data as Submission),
+            submissionId: data.submissionId ?? d.id,
+            submittedAt: tsToIso(data.submittedAt) ?? new Date().toISOString(),
+          };
+        })
+        .sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt));
+    }
+    const state = loadDemoState();
+    return state.submissions.filter((s) => s.studentId === studentUid);
+  },
+
   /**
    * Used on the free Firebase Spark plan where Cloud Functions are not deployed:
    * an authenticated Administrator evaluates pending student submissions using privateQuestions.
