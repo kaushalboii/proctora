@@ -9,9 +9,9 @@ import {
   browserSessionPersistence,
   updateProfile,
 } from 'firebase/auth';
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { auth, db, functions, isFirebaseConfigured } from '@/services/firebase/config';
+import { auth, db, functions, isFirebaseConfigured, useCloudFunctions } from '@/services/firebase/config';
 import { appendDemoAuditLog, loadDemoState, saveDemoState } from '@/services/demo/demoStore';
 import { UserProfile, UserRole } from '@/types';
 
@@ -61,21 +61,45 @@ function normalizeTimestamp(val: unknown): string {
 
 export const authService = {
   async registerStudent(payload: RegisterPayload): Promise<UserProfile> {
-    if (isFirebaseConfigured && auth && db && functions) {
+    if (isFirebaseConfigured && auth && db) {
       try {
         const cred = await createUserWithEmailAndPassword(auth, payload.email, payload.password);
         await updateProfile(cred.user, { displayName: payload.fullName });
         await sendEmailVerification(cred.user).catch(() => {});
 
-        const initFn = httpsCallable(functions, 'initializeUserProfile');
-        await initFn({
-          fullName: payload.fullName,
-          email: payload.email,
-          studentId: payload.studentId,
-          department: payload.department,
-        });
+        if (useCloudFunctions && functions) {
+          const initFn = httpsCallable(functions, 'initializeUserProfile');
+          await initFn({
+            fullName: payload.fullName,
+            email: payload.email,
+            studentId: payload.studentId,
+            department: payload.department,
+          });
+          await cred.user.getIdToken(true);
+        } else {
+          // Free Spark Plan path: initialize student doc directly (rules enforce role == 'student')
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            uid: cred.user.uid,
+            fullName: payload.fullName,
+            email: payload.email,
+            studentId: payload.studentId,
+            department: payload.department,
+            role: 'student',
+            accountStatus: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await addDoc(collection(db, 'auditLogs'), {
+            actorUid: cred.user.uid,
+            actorRole: 'student',
+            action: 'USER_PROFILE_INITIALIZED',
+            targetType: 'user',
+            targetId: cred.user.uid,
+            metadata: { department: payload.department, studentId: payload.studentId },
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
 
-        await cred.user.getIdToken(true);
         const userDoc = await getDoc(doc(db, 'users', cred.user.uid));
         const d = userDoc.data() ?? {};
         return {

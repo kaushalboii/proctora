@@ -1,4 +1,17 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/services/firebase/config', () => ({
+  isFirebaseConfigured: false,
+  useEmulators: false,
+  useCloudFunctions: false,
+  app: null,
+  auth: null,
+  db: null,
+  functions: null,
+  storage: null,
+  firebaseConfig: {},
+}));
+
 import { resetDemoState } from '@/services/demo/demoStore';
 import { authService } from '@/services/auth/authService';
 import { examService } from '@/services/exams/examService';

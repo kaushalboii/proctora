@@ -8,10 +8,19 @@ import {
   query,
   where,
   addDoc,
+  updateDoc,
+  writeBatch,
+  Timestamp,
   serverTimestamp,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions, isFirebaseConfigured } from '@/services/firebase/config';
+import {
+  auth,
+  db,
+  functions,
+  isFirebaseConfigured,
+  useCloudFunctions,
+} from '@/services/firebase/config';
 import { appendDemoAuditLog, loadDemoState, saveDemoState } from '@/services/demo/demoStore';
 import {
   Exam,
@@ -141,13 +150,77 @@ export const examService = {
   },
 
   async createExam(payload: CreateExamPayload): Promise<string> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable<CreateExamPayload, { ok: boolean; examId: string }>(
         functions,
         'createExam'
       );
       const res = await fn(payload);
       return res.data.examId;
+    }
+
+    if (isFirebaseConfigured && db) {
+      const firestore = db;
+      const examRef = doc(collection(firestore, 'exams'));
+      const batch = writeBatch(firestore);
+      const startMs = Date.parse(payload.startTime);
+      const endMs = Date.parse(payload.endTime);
+
+      batch.set(examRef, {
+        examId: examRef.id,
+        title: payload.title,
+        description: payload.description,
+        subject: payload.subject,
+        department: payload.department,
+        instructions: payload.instructions,
+        duration: payload.duration,
+        totalMarks: payload.totalMarks,
+        passingMarks: payload.passingMarks,
+        questionCount: payload.questions.length,
+        startTime: Timestamp.fromMillis(startMs),
+        endTime: Timestamp.fromMillis(endMs),
+        status: payload.status,
+        assignmentMode: payload.assignmentMode,
+        assignedStudentIds: payload.assignedStudentIds,
+        assignedDepartments: payload.assignedDepartments,
+        settings: payload.settings,
+        createdBy: auth?.currentUser?.uid ?? 'admin',
+        resultsPublished: payload.settings.resultPublication === 'immediate',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      payload.questions.forEach((q, idx) => {
+        const order = q.order ?? idx;
+        batch.set(doc(firestore, 'exams', examRef.id, 'privateQuestions', q.questionId), {
+          ...q,
+          order,
+          updatedAt: serverTimestamp(),
+        });
+        // Sanitized copy without correctAnswer or explanation
+        batch.set(doc(firestore, 'exams', examRef.id, 'studentQuestions', q.questionId), {
+          questionId: q.questionId,
+          questionText: q.questionText,
+          options: q.options,
+          marks: q.marks,
+          subject: q.subject,
+          topic: q.topic,
+          difficulty: q.difficulty,
+          order,
+        });
+      });
+
+      await batch.commit();
+      await addDoc(collection(firestore, 'auditLogs'), {
+        actorUid: auth?.currentUser?.uid ?? 'admin',
+        actorRole: 'admin',
+        action: 'EXAM_CREATED',
+        targetType: 'exam',
+        targetId: examRef.id,
+        metadata: { title: payload.title, status: payload.status },
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+      return examRef.id;
     }
 
     const state = loadDemoState();
@@ -193,9 +266,55 @@ export const examService = {
   },
 
   async updateExam(examId: string, payload: Partial<CreateExamPayload>): Promise<void> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable(functions, 'updateExam');
       await fn({ examId, ...payload });
+      return;
+    }
+
+    if (isFirebaseConfigured && db) {
+      const firestore = db;
+      const examRef = doc(firestore, 'exams', examId);
+      const { questions, startTime, endTime, ...rest } = payload;
+      const updates: Record<string, unknown> = {
+        ...rest,
+        updatedAt: serverTimestamp(),
+      };
+      if (startTime) updates.startTime = Timestamp.fromMillis(Date.parse(startTime));
+      if (endTime) updates.endTime = Timestamp.fromMillis(Date.parse(endTime));
+
+      if (questions) {
+        updates.questionCount = questions.length;
+        const [privSnap, stuSnap] = await Promise.all([
+          getDocs(collection(firestore, 'exams', examId, 'privateQuestions')),
+          getDocs(collection(firestore, 'exams', examId, 'studentQuestions')),
+        ]);
+        const batch = writeBatch(firestore);
+        privSnap.docs.forEach((d) => batch.delete(d.ref));
+        stuSnap.docs.forEach((d) => batch.delete(d.ref));
+        questions.forEach((q, idx) => {
+          const order = q.order ?? idx;
+          batch.set(doc(firestore, 'exams', examId, 'privateQuestions', q.questionId), {
+            ...q,
+            order,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(firestore, 'exams', examId, 'studentQuestions', q.questionId), {
+            questionId: q.questionId,
+            questionText: q.questionText,
+            options: q.options,
+            marks: q.marks,
+            subject: q.subject,
+            topic: q.topic,
+            difficulty: q.difficulty,
+            order,
+          });
+        });
+        batch.update(examRef, updates);
+        await batch.commit();
+      } else {
+        await updateDoc(examRef, updates);
+      }
       return;
     }
 
@@ -228,9 +347,20 @@ export const examService = {
   },
 
   async publishExam(examId: string, status: 'published' | 'archived' | 'draft'): Promise<void> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable(functions, 'publishExam');
       await fn({ examId, status });
+      return;
+    }
+
+    if (isFirebaseConfigured && db) {
+      if (status === 'published') {
+        const qSnap = await getDocs(collection(db, 'exams', examId, 'privateQuestions'));
+        if (qSnap.empty) {
+          throw new Error('Add at least one question before publishing.');
+        }
+      }
+      await updateDoc(doc(db, 'exams', examId), { status, updatedAt: serverTimestamp() });
       return;
     }
 
@@ -337,7 +467,7 @@ export const examService = {
   },
 
   async startExam(examId: string, studentUid: string): Promise<{ attemptId: string; deadlineMs: number }> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable<{ examId: string }, { attemptId: string; deadlineMs: number }>(
         functions,
         'startExam'
@@ -346,7 +476,63 @@ export const examService = {
       return { attemptId: res.data.attemptId, deadlineMs: res.data.deadlineMs };
     }
 
-    // Demo Sandbox server-authoritative start
+    if (isFirebaseConfigured && db) {
+      const firestore = db;
+      const examSnap = await getDoc(doc(firestore, 'exams', examId));
+      if (!examSnap.exists()) throw new Error('Examination not found.');
+      const exam = mapExamDoc(examSnap.id, examSnap.data());
+      if (!['published', 'active'].includes(exam.status)) {
+        throw new Error('This examination is not currently open.');
+      }
+
+      const nowMs = Date.now();
+      const startMs = Date.parse(exam.startTime);
+      const endMs = Date.parse(exam.endTime);
+      if (nowMs < startMs) throw new Error('This examination has not started yet.');
+      if (nowMs >= endMs) throw new Error('The examination schedule window has closed.');
+
+      const attemptsSnap = await getDocs(
+        query(
+          collection(firestore, 'examAttempts'),
+          where('examId', '==', examId),
+          where('studentId', '==', studentUid)
+        )
+      );
+      const existing = attemptsSnap.docs.map((d) => d.data());
+      const inProgress = existing.find(
+        (a) => a.status === 'in_progress' && a.deadline.toMillis() > nowMs
+      );
+      if (inProgress) {
+        return {
+          attemptId: inProgress.attemptId,
+          deadlineMs: inProgress.deadline.toMillis(),
+        };
+      }
+
+      if (existing.length >= exam.settings.maxAttempts) {
+        throw new Error('Maximum allowed attempts reached for this examination.');
+      }
+
+      const deadlineMs = Math.min(nowMs + exam.duration * 60 * 1000, endMs);
+      const attemptRef = doc(collection(firestore, 'examAttempts'));
+      await writeBatch(firestore)
+        .set(attemptRef, {
+          attemptId: attemptRef.id,
+          examId,
+          studentId: studentUid,
+          startedAt: serverTimestamp(),
+          deadline: Timestamp.fromMillis(deadlineMs),
+          status: 'in_progress',
+          answers: {},
+          flaggedQuestionIds: [],
+          lastSavedAt: serverTimestamp(),
+        })
+        .commit();
+
+      return { attemptId: attemptRef.id, deadlineMs };
+    }
+
+    // Demo Sandbox
     const state = loadDemoState();
     const exam = state.exams.find((e) => e.examId === examId);
     if (!exam) throw new Error('Examination not found.');
@@ -416,12 +602,59 @@ export const examService = {
     exam: Pick<Exam, 'examId' | 'title' | 'subject' | 'duration' | 'totalMarks' | 'instructions'>;
     questions: SanitizedQuestion[];
   }> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable(functions, 'getExamQuestions');
       const res = await fn({ attemptId });
       return res.data as ReturnType<typeof examService.getExamQuestions> extends Promise<infer T>
         ? T
         : never;
+    }
+
+    if (isFirebaseConfigured && db) {
+      const attemptSnap = await getDoc(doc(db, 'examAttempts', attemptId));
+      if (!attemptSnap.exists()) throw new Error('Examination attempt not found.');
+      const attempt = attemptSnap.data();
+      if (attempt.studentId !== studentUid) throw new Error('Unauthorized access to attempt.');
+
+      const examSnap = await getDoc(doc(db, 'exams', attempt.examId));
+      if (!examSnap.exists()) throw new Error('Examination not found.');
+      const exam = mapExamDoc(examSnap.id, examSnap.data());
+
+      // Reads sanitized studentQuestions (never privateQuestions!)
+      const qSnap = await getDocs(
+        query(collection(db, 'exams', exam.examId, 'studentQuestions'), orderBy('order', 'asc'))
+      );
+      let sanitized: SanitizedQuestion[] = qSnap.docs.map((d) => d.data() as SanitizedQuestion);
+      if (exam.settings.randomizeQuestions) {
+        sanitized = [...sanitized].sort((a, b) =>
+          (a.questionId + attemptId).localeCompare(b.questionId + attemptId)
+        );
+      }
+
+      const nowMs = Date.now();
+      const deadlineMs = attempt.deadline.toMillis();
+
+      return {
+        attempt: {
+          attemptId: attempt.attemptId ?? attemptId,
+          examId: attempt.examId,
+          status: attempt.status,
+          deadlineMs,
+          serverNowMs: nowMs,
+          remainingSeconds: Math.max(0, Math.floor((deadlineMs - nowMs) / 1000)),
+          answers: attempt.answers ?? {},
+          flaggedQuestionIds: attempt.flaggedQuestionIds ?? [],
+        },
+        exam: {
+          examId: exam.examId,
+          title: exam.title,
+          subject: exam.subject,
+          duration: exam.duration,
+          totalMarks: exam.totalMarks,
+          instructions: exam.instructions,
+        },
+        questions: sanitized,
+      };
     }
 
     const state = loadDemoState();
@@ -433,7 +666,6 @@ export const examService = {
     if (!exam) throw new Error('Examination not found.');
 
     const rawQuestions = state.examQuestions[exam.examId] ?? [];
-    // Never return correctAnswer or explanation to student frontend
     let sanitized: SanitizedQuestion[] = rawQuestions.map((q, idx) => ({
       questionId: q.questionId,
       subject: q.subject,
@@ -483,9 +715,18 @@ export const examService = {
     answers: Record<string, number>,
     flaggedQuestionIds: string[]
   ): Promise<void> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable(functions, 'saveExamAnswers');
       await fn({ attemptId, answers, flaggedQuestionIds });
+      return;
+    }
+
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'examAttempts', attemptId), {
+        answers,
+        flaggedQuestionIds,
+        lastSavedAt: serverTimestamp(),
+      });
       return;
     }
 
@@ -514,11 +755,49 @@ export const examService = {
     answers: Record<string, number>,
     isAutoSubmit = false
   ): Promise<{ submissionId: string; resultId: string; alreadySubmitted: boolean }> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fnName = isAutoSubmit ? 'autoSubmitExpiredExam' : 'submitExam';
       const fn = httpsCallable(functions, fnName);
       const res = await fn(isAutoSubmit ? { attemptId } : { attemptId, answers });
       return res.data as { submissionId: string; resultId: string; alreadySubmitted: boolean };
+    }
+
+    if (isFirebaseConfigured && db) {
+      const firestore = db;
+      const attemptRef = doc(firestore, 'examAttempts', attemptId);
+      const attemptSnap = await getDoc(attemptRef);
+      if (!attemptSnap.exists()) throw new Error('Attempt not found.');
+      const attempt = attemptSnap.data();
+      if (attempt.studentId !== studentUid) throw new Error('Unauthorized.');
+      if (attempt.status === 'submitted' || attempt.status === 'auto_submitted') {
+        return {
+          submissionId: attempt.submissionId ?? '',
+          resultId: attemptId,
+          alreadySubmitted: true,
+        };
+      }
+
+      const submissionRef = doc(collection(firestore, 'submissions'));
+      const batch = writeBatch(firestore);
+      batch.update(attemptRef, {
+        status: isAutoSubmit ? 'auto_submitted' : 'submitted',
+        answers,
+        submissionId: submissionRef.id,
+        submittedAt: serverTimestamp(),
+      });
+      batch.set(submissionRef, {
+        submissionId: submissionRef.id,
+        attemptId,
+        examId: attempt.examId,
+        studentId: studentUid,
+        answers,
+        evaluationStatus: 'pending',
+        isAutoSubmit,
+        submittedAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      return { submissionId: submissionRef.id, resultId: '', alreadySubmitted: false };
     }
 
     // Demo Sandbox atomic server-side evaluation
@@ -571,7 +850,6 @@ export const examService = {
       isAutoSubmit,
     });
 
-    // Server-side automatic evaluation
     let obtainedMarks = 0;
     let totalMarks = 0;
     let correctCount = 0;
@@ -621,7 +899,6 @@ export const examService = {
       evaluatedAt: nowIso,
     });
 
-    // Update exam stats
     const examResults = state.results.filter((r) => r.examId === exam.examId);
     const examIdx = state.exams.findIndex((e) => e.examId === exam.examId);
     if (examIdx !== -1 && examResults.length > 0) {

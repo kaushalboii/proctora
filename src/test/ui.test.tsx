@@ -1,4 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/services/firebase/config', () => ({
+  isFirebaseConfigured: false,
+  useEmulators: false,
+  useCloudFunctions: false,
+  app: null,
+  auth: null,
+  db: null,
+  functions: null,
+  storage: null,
+  firebaseConfig: {},
+}));
+
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/contexts/AuthContext';

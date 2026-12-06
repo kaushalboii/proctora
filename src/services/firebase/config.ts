@@ -16,6 +16,8 @@ const firebaseConfig = {
 };
 
 export const useEmulators = import.meta.env.VITE_USE_EMULATORS === 'true';
+export const useCloudFunctions =
+  useEmulators || import.meta.env.VITE_USE_CLOUD_FUNCTIONS === 'true';
 
 export const isFirebaseConfigured = Boolean(
   (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId) || useEmulators

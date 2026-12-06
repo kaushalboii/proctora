@@ -8,7 +8,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions, isFirebaseConfigured } from '@/services/firebase/config';
+import { db, functions, isFirebaseConfigured, useCloudFunctions } from '@/services/firebase/config';
 import { appendDemoAuditLog, loadDemoState, saveDemoState } from '@/services/demo/demoStore';
 import { AccountStatus, ExamResult, UserProfile } from '@/types';
 
@@ -77,9 +77,17 @@ export const studentService = {
   },
 
   async updateStudentStatus(uid: string, accountStatus: AccountStatus): Promise<void> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable(functions, 'updateAccountStatus');
       await fn({ targetUid: uid, accountStatus });
+      return;
+    }
+
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'users', uid), {
+        accountStatus,
+        updatedAt: serverTimestamp(),
+      });
       return;
     }
 

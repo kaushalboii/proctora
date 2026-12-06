@@ -1,8 +1,23 @@
-import { collection, getDocs, orderBy, query, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions, isFirebaseConfigured } from '@/services/firebase/config';
+import {
+  db,
+  functions,
+  isFirebaseConfigured,
+  useCloudFunctions,
+} from '@/services/firebase/config';
 import { appendDemoAuditLog, loadDemoState, saveDemoState } from '@/services/demo/demoStore';
-import { ExamResult, Submission } from '@/types';
+import { ExamResult, QuestionItem, Submission } from '@/types';
 
 function tsToIso(val: unknown): string | null {
   if (!val) return null;
@@ -70,14 +85,121 @@ export const resultService = {
     return [...state.submissions];
   },
 
+  /**
+   * Used on the free Firebase Spark plan where Cloud Functions are not deployed:
+   * an authenticated Administrator evaluates pending student submissions using privateQuestions.
+   */
+  async evaluatePendingSubmissions(): Promise<number> {
+    if (!isFirebaseConfigured || !db || useCloudFunctions) return 0;
+    const firestore = db;
+
+    const pendingSnap = await getDocs(
+      query(collection(firestore, 'submissions'), where('evaluationStatus', '==', 'pending'))
+    );
+    if (pendingSnap.empty) return 0;
+
+    let evaluated = 0;
+    for (const subDoc of pendingSnap.docs) {
+      const sub = subDoc.data();
+      const [examSnap, qSnap, studentSnap] = await Promise.all([
+        getDoc(doc(firestore, 'exams', sub.examId)),
+        getDocs(collection(firestore, 'exams', sub.examId, 'privateQuestions')),
+        getDoc(doc(firestore, 'users', sub.studentId)),
+      ]);
+      if (!examSnap.exists()) continue;
+
+      const exam = examSnap.data();
+      const negativeMarking = Number(exam.settings?.negativeMarking ?? 0);
+      const passingMarks = Number(exam.passingMarks ?? 0);
+      const answers = (sub.answers ?? {}) as Record<string, number>;
+
+      let obtainedMarks = 0;
+      let totalMarks = 0;
+      let correctCount = 0;
+      let incorrectCount = 0;
+      let unansweredCount = 0;
+
+      qSnap.docs.forEach((qd) => {
+        const q = qd.data() as QuestionItem;
+        const marks = Number(q.marks ?? 1);
+        totalMarks += marks;
+        const sel = answers[q.questionId];
+        if (sel === undefined || sel === null) {
+          unansweredCount += 1;
+        } else if (sel === q.correctAnswer) {
+          correctCount += 1;
+          obtainedMarks += marks;
+        } else {
+          incorrectCount += 1;
+          obtainedMarks -= negativeMarking;
+        }
+      });
+
+      obtainedMarks = Math.max(0, Number(obtainedMarks.toFixed(2)));
+      const effectiveTotal = totalMarks > 0 ? totalMarks : Number(exam.totalMarks ?? 1);
+      const percentage = Number(((obtainedMarks / effectiveTotal) * 100).toFixed(2));
+      const immediate = exam.settings?.resultPublication === 'immediate';
+
+      const batch = writeBatch(firestore);
+      batch.set(doc(firestore, 'results', sub.attemptId), {
+        resultId: sub.attemptId,
+        examId: sub.examId,
+        examTitle: exam.title,
+        subject: exam.subject,
+        department: studentSnap.data()?.department ?? exam.department,
+        studentId: sub.studentId,
+        studentName: studentSnap.data()?.fullName ?? 'Student',
+        studentRollId: studentSnap.data()?.studentId ?? '',
+        attemptId: sub.attemptId,
+        submissionId: sub.submissionId ?? subDoc.id,
+        obtainedMarks,
+        totalMarks: effectiveTotal,
+        percentage,
+        correctCount,
+        incorrectCount,
+        unansweredCount,
+        resultStatus: obtainedMarks >= passingMarks ? 'pass' : 'fail',
+        published: immediate,
+        publishedAt: immediate ? serverTimestamp() : null,
+        evaluatedAt: serverTimestamp(),
+      });
+      batch.update(subDoc.ref, { evaluationStatus: 'evaluated' });
+      await batch.commit();
+      evaluated += 1;
+    }
+
+    return evaluated;
+  },
+
   async publishExamResults(examId: string, published: boolean): Promise<number> {
-    if (isFirebaseConfigured && functions) {
+    if (isFirebaseConfigured && useCloudFunctions && functions) {
       const fn = httpsCallable<{ examId: string; published: boolean }, { count: number }>(
         functions,
         'publishResults'
       );
       const res = await fn({ examId, published });
       return res.data.count;
+    }
+
+    if (isFirebaseConfigured && db) {
+      const firestore = db;
+      await this.evaluatePendingSubmissions();
+      const resultsSnap = await getDocs(
+        query(collection(firestore, 'results'), where('examId', '==', examId))
+      );
+      const batch = writeBatch(firestore);
+      resultsSnap.docs.forEach((d) => {
+        batch.update(d.ref, {
+          published,
+          publishedAt: published ? serverTimestamp() : null,
+        });
+      });
+      batch.update(doc(firestore, 'exams', examId), {
+        resultsPublished: published,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return resultsSnap.size;
     }
 
     const state = loadDemoState();

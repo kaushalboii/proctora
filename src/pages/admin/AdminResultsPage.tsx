@@ -43,13 +43,14 @@ export const AdminResultsPage: React.FC = () => {
   const [detailResult, setDetailResult] = useState<ExamResult | null>(null);
   const { toast } = useToast();
 
-  const loadData = () => {
-    Promise.all([resultService.listResultsForAdmin(), examService.listExamsForAdmin()]).then(
-      ([r, ex]) => {
-        setResults(r);
-        setExams(ex);
-      }
-    );
+  const loadData = async () => {
+    await resultService.evaluatePendingSubmissions().catch(() => 0);
+    const [r, ex] = await Promise.all([
+      resultService.listResultsForAdmin(),
+      examService.listExamsForAdmin(),
+    ]);
+    setResults(r);
+    setExams(ex);
   };
 
   useEffect(() => {
