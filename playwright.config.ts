@@ -22,7 +22,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm.cmd run preview -- --host 127.0.0.1 --port 4173',
+    command: 'npx.cmd vite --host 127.0.0.1 --port 4173 --strictPort',
+    env: { VITE_DEMO_MODE: 'true' },
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: !process.env.CI,
     timeout: 60000,

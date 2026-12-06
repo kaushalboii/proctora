@@ -32,12 +32,13 @@ const firebaseConfig = {
 };
 
 export const useEmulators = import.meta.env.VITE_USE_EMULATORS === 'true';
+export const forceDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 export const useCloudFunctions =
   useEmulators || import.meta.env.VITE_USE_CLOUD_FUNCTIONS === 'true';
 
-export const isFirebaseConfigured = Boolean(
-  (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId) || useEmulators
-);
+export const isFirebaseConfigured =
+  !forceDemoMode &&
+  Boolean((firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId) || useEmulators);
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;

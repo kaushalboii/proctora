@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/services/firebase/config', () => ({
   isFirebaseConfigured: false,
+  forceDemoMode: false,
   useEmulators: false,
   useCloudFunctions: false,
   app: null,
