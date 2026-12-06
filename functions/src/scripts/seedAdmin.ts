@@ -29,6 +29,14 @@ async function main() {
   try {
     userRecord = await admin.auth().getUserByEmail(email);
     console.log(`Found existing user: ${userRecord.uid}`);
+    if (password) {
+      userRecord = await admin.auth().updateUser(userRecord.uid, {
+        password,
+        displayName: fullName,
+        emailVerified: true,
+      });
+      console.log(`Updated password for existing user: ${userRecord.uid}`);
+    }
   } catch {
     if (!password) {
       console.error('User does not exist yet; --password is required to create the administrator account.');

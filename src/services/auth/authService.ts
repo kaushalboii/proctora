@@ -40,7 +40,9 @@ function mapFirebaseAuthError(err: unknown): Error {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return new Error('Invalid email address or password.');
+      return new Error(
+        'Invalid email address or password. If you previously signed in with Google for this email, use "Continue with Google" or reset your password via "Forgot password?".'
+      );
     case 'auth/too-many-requests':
       return new Error('Too many failed attempts. Please try again later.');
     case 'auth/user-disabled':
