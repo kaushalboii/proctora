@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'admin';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'active';
+    }
+
+    // Users collection: strict role & status protection
+    match /users/{userId} {
+      allow read: if isAdmin() || isOwner(userId);
+
+      // Students can only initialize their own student record (never admin)
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.role == 'student'
+        && request.resource.data.accountStatus == 'active'
+        && request.resource.data.fullName is string
+        && request.resource.data.email is string
+        && request.resource.data.studentId is string
+        && request.resource.data.department is string;
+
+      // Students may update only non-privileged profile fields
+      allow update: if isAdmin() || (
+        isOwner(userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.accountStatus == resource.data.accountStatus
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.studentId == resource.data.studentId
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Exams collection: admins manage; active students view published/assigned exams
+    match /exams/{examId} {
+      allow read: if isAdmin() || (
+        isActiveUser()
+        && resource.data.status in ['published', 'active', 'completed']
+        && (
+          resource.data.assignmentMode == 'all'
+          || (resource.data.assignmentMode == 'selected' && request.auth.uid in resource.data.assignedStudentIds)
+          || (resource.data.assignmentMode == 'department' && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.department in resource.data.assignedDepartments)
+        )
+      );
+
+      allow create, update, delete: if isAdmin();
+
+      // Answer keys & full question definitions are strictly admin-only.
+      // Students receive sanitized questions exclusively through Cloud Functions.
+      match /privateQuestions/{questionId} {
+        allow read, write: if isAdmin();
+      }
+    }
+
+    // Question Bank: strictly admin-only (contains correctAnswer and explanation)
+    match /questionBanks/{questionId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Exam Attempts: student reads own; all mutations go through Cloud Functions
+    match /examAttempts/{attemptId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.studentId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Submissions: student reads own; all mutations go through Cloud Functions
+    match /submissions/{submissionId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.studentId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Results: student reads own ONLY when published; all mutations via Cloud Functions
+    match /results/{resultId} {
+      allow read: if isAdmin() || (
+        isSignedIn()
+        && resource.data.studentId == request.auth.uid
+        && resource.data.published == true
+      );
+      allow write: if false;
+    }
+
+    // Optional client tab-visibility telemetry events
+    match /monitoringEvents/{eventId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.attemptId is string
+        && request.resource.data.eventType in ['tab_hidden', 'tab_visible', 'window_blur'];
+      allow update, delete: if false;
+    }
+
+    // Audit Logs & Platform Statistics: admin read-only; written only by Cloud Functions
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /platformStats/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

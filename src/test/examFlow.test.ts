@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { resetDemoState } from '@/services/demo/demoStore';
+import { authService } from '@/services/auth/authService';
+import { examService } from '@/services/exams/examService';
+import { resultService } from '@/services/results/resultService';
+import { studentService } from '@/services/students/studentService';
+
+describe('PROCTORA Core Security & Assessment Workflows', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetDemoState();
+  });
+
+  it('registers a student strictly with student role and prevents admin portal login', async () => {
+    const profile = await authService.registerStudent({
+      fullName: 'Neha Kulkarni',
+      email: 'neha.k@proctora.edu',
+      studentId: 'CS2026-099',
+      department: 'Computer Science',
+      password: 'Password123',
+    });
+
+    expect(profile.role).toBe('student');
+    expect(profile.accountStatus).toBe('active');
+
+    await expect(
+      authService.login({
+        email: 'neha.k@proctora.edu',
+        password: 'Password123',
+        expectedRole: 'admin',
+      })
+    ).rejects.toThrow(/Administrator privileges/i);
+  });
+
+  it('strips answer keys from getExamQuestions and evaluates submission idempotently on server', async () => {
+    const student = await authService.login({
+      email: 'student@proctora.edu',
+      password: 'Student@123',
+      expectedRole: 'student',
+    });
+
+    const { attemptId } = await examService.startExam('exam-cloud-midterm', student.uid);
+    const payload = await examService.getExamQuestions(attemptId, student.uid);
+
+    expect(payload.questions.length).toBeGreaterThan(0);
+    // Ensure answer keys & explanations are never leaked to student client
+    for (const q of payload.questions) {
+      expect((q as unknown as Record<string, unknown>).correctAnswer).toBeUndefined();
+      expect((q as unknown as Record<string, unknown>).explanation).toBeUndefined();
+    }
+
+    // Autosave partial answers and restore
+    const partial = { [payload.questions[0].questionId]: 1 };
+    await examService.saveExamAnswers(attemptId, student.uid, partial, [
+      payload.questions[0].questionId,
+    ]);
+    const restored = await examService.getExamQuestions(attemptId, student.uid);
+    expect(restored.attempt.answers[payload.questions[0].questionId]).toBe(1);
+    expect(restored.attempt.flaggedQuestionIds).toContain(payload.questions[0].questionId);
+
+    // Submit & verify idempotency
+    const firstSubmit = await examService.submitExam(attemptId, student.uid, partial, false);
+    const secondSubmit = await examService.submitExam(attemptId, student.uid, partial, false);
+    expect(firstSubmit.alreadySubmitted).toBe(false);
+    expect(secondSubmit.alreadySubmitted).toBe(true);
+    expect(secondSubmit.submissionId).toBe(firstSubmit.submissionId);
+
+    // Ensure published results appear for the student
+    const studentResults = await resultService.listResultsForStudent(student.uid);
+    expect(studentResults.some((r) => r.attemptId === attemptId)).toBe(true);
+  });
+
+  it('prevents deactivated students from logging in', async () => {
+    await studentService.updateStudentStatus('student-demo-001', 'inactive');
+    await expect(
+      authService.login({
+        email: 'student@proctora.edu',
+        password: 'Student@123',
+        expectedRole: 'student',
+      })
+    ).rejects.toThrow(/deactivated/i);
+  });
+});

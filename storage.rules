@@ -1,0 +1,33 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'admin';
+    }
+
+    // Question bank CSV imports and exam attachments (admin only)
+    match /admin/imports/{fileName} {
+      allow read, write: if isAdmin()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('text/csv|application/vnd.ms-excel|text/plain');
+    }
+
+    // Exported exam reports (admin only)
+    match /reports/{allPaths=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // User profile avatars (owner write with strict size & image type check)
+    match /avatars/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+    }
+  }
+}
