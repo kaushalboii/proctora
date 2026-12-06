@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { GoogleIcon } from '@/components/common/GoogleIcon';
 import { useAuth } from '@/contexts/AuthContext';
 import { studentRegistrationSchema, StudentRegistrationInput } from '@/schemas';
 import { DEPARTMENTS } from '@/types';
@@ -24,7 +25,8 @@ export const RegisterPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
-  const { registerStudent } = useAuth();
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const { registerStudent, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
 
   const {
@@ -64,6 +66,19 @@ export const RegisterPage: React.FC = () => {
       setRegisteredEmail(data.email);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Registration failed.');
+    }
+  };
+
+  const handleGoogleRegister = async () => {
+    setErrorMsg(null);
+    setGoogleLoading(true);
+    try {
+      await loginWithGoogle({ expectedRole: 'student' });
+      navigate('/student/dashboard', { replace: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -235,10 +250,27 @@ export const RegisterPage: React.FC = () => {
                     type="submit"
                     variant="primary"
                     className="w-full"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || googleLoading}
                   >
                     <UserPlus className="h-4 w-4" />
                     {isSubmitting ? 'Creating Student Account...' : 'Create Student Account'}
+                  </Button>
+
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-grow border-t border-slate-200" />
+                    <span className="mx-3 shrink text-xs text-slate-400">or</span>
+                    <div className="flex-grow border-t border-slate-200" />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full bg-white"
+                    onClick={handleGoogleRegister}
+                    disabled={isSubmitting || googleLoading}
+                  >
+                    <GoogleIcon />
+                    {googleLoading ? 'Connecting to Google...' : 'Continue with Google'}
                   </Button>
 
                   <p className="text-center text-xs text-slate-600">

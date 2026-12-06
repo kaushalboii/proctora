@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
+import { GoogleIcon } from '@/components/common/GoogleIcon';
 import { useAuth } from '@/contexts/AuthContext';
 import { loginSchema, LoginInput } from '@/schemas';
 import { UserRole } from '@/types';
@@ -21,7 +22,8 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
-  const { login, backendMode } = useAuth();
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const { login, loginWithGoogle, backendMode } = useAuth();
   const navigate = useNavigate();
 
   const {
@@ -50,6 +52,26 @@ export const LoginPage: React.FC = () => {
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    setGoogleLoading(true);
+    try {
+      const profile = await loginWithGoogle({
+        rememberSession,
+        expectedRole: portalRole,
+      });
+      if (profile.role === 'admin') {
+        navigate('/admin/dashboard', { replace: true });
+      } else {
+        navigate('/student/dashboard', { replace: true });
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in with Google.');
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -182,7 +204,12 @@ export const LoginPage: React.FC = () => {
                   </Label>
                 </div>
 
-                <Button type="submit" variant="primary" className="w-full" disabled={isSubmitting}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="w-full"
+                  disabled={isSubmitting || googleLoading}
+                >
                   <Lock className="h-4 w-4" />
                   {isSubmitting
                     ? 'Verifying Credentials...'
@@ -191,6 +218,27 @@ export const LoginPage: React.FC = () => {
                     : 'Sign In to Student Portal'}
                 </Button>
               </form>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="mx-3 shrink text-xs text-slate-400">or</span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full bg-white"
+                onClick={handleGoogleSignIn}
+                disabled={isSubmitting || googleLoading}
+              >
+                <GoogleIcon />
+                {googleLoading
+                  ? 'Connecting to Google...'
+                  : portalRole === 'admin'
+                  ? 'Continue with Google (Verified Admin)'
+                  : 'Continue with Google'}
+              </Button>
 
               {portalRole === 'student' && (
                 <p className="text-center text-xs text-slate-600 pt-1">

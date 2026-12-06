@@ -10,6 +10,7 @@ interface AuthContextValue {
   loading: boolean;
   backendMode: 'firebase' | 'emulator' | 'demo';
   login: (payload: LoginPayload) => Promise<UserProfile>;
+  loginWithGoogle: (opts?: { rememberSession?: boolean; expectedRole?: 'admin' | 'student' }) => Promise<UserProfile>;
   registerStudent: (payload: RegisterPayload) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -104,6 +105,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return profile;
   }, []);
 
+  const loginWithGoogle = useCallback(
+    async (opts?: { rememberSession?: boolean; expectedRole?: 'admin' | 'student' }) => {
+      const profile = await authService.loginWithGoogle(opts);
+      setUser(profile);
+      return profile;
+    },
+    []
+  );
+
   const registerStudent = useCallback(async (payload: RegisterPayload) => {
     const profile = await authService.registerStudent(payload);
     setUser(profile);
@@ -130,7 +140,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, backendMode, login, registerStudent, logout, refreshProfile }}
+      value={{
+        user,
+        loading,
+        backendMode,
+        login,
+        loginWithGoogle,
+        registerStudent,
+        logout,
+        refreshProfile,
+      }}
     >
       {children}
     </AuthContext.Provider>

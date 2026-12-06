@@ -44,6 +44,7 @@ describe('PROCTORA UI & Branding Verification', () => {
     renderWithProviders(<LoginPage />);
     expect(screen.getByText('Student Login')).toBeInTheDocument();
     expect(screen.getByText('Administrator')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Continue with Google/i })).toBeInTheDocument();
   });
 
   it('renders Student Registration form fields cleanly', () => {

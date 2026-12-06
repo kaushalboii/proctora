@@ -1,6 +1,8 @@
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
   signOut,
   sendPasswordResetEmail,
   sendEmailVerification,
@@ -45,6 +47,12 @@ function mapFirebaseAuthError(err: unknown): Error {
       return new Error('This account has been deactivated. Contact an administrator.');
     case 'auth/weak-password':
       return new Error('Password does not meet security strength requirements.');
+    case 'auth/popup-closed-by-user':
+      return new Error('Google sign-in popup was closed before completing.');
+    case 'auth/popup-blocked':
+      return new Error('Popup was blocked by your browser. Please allow popups and try again.');
+    case 'auth/operation-not-allowed':
+      return new Error('Google Sign-In is not enabled yet in Firebase Console.');
     default:
       return err instanceof Error ? err : new Error('Authentication failed.');
   }
@@ -239,6 +247,102 @@ export const authService = {
       throw new Error('Unauthorized: Administrator privileges are required for this portal.');
     }
 
+    state.currentUserId = user.uid;
+    saveDemoState(state);
+    return user;
+  },
+
+  async loginWithGoogle(opts?: {
+    rememberSession?: boolean;
+    expectedRole?: UserRole;
+  }): Promise<UserProfile> {
+    if (isFirebaseConfigured && auth && db) {
+      try {
+        await setPersistence(
+          auth,
+          opts?.rememberSession === false ? browserSessionPersistence : browserLocalPersistence
+        );
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const cred = await signInWithPopup(auth, provider);
+        const tokenRes = await cred.user.getIdTokenResult(true);
+        const claimRole: UserRole = tokenRes.claims.role === 'admin' ? 'admin' : 'student';
+
+        let userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+        if (!userSnap.exists()) {
+          if (claimRole === 'admin' || opts?.expectedRole === 'admin') {
+            await signOut(auth);
+            throw new Error(
+              'Unauthorized: Administrator privileges verified via backend claims are required.'
+            );
+          }
+          const email = cred.user.email ?? '';
+          const emailPrefix = email.split('@')[0] || 'Student';
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            uid: cred.user.uid,
+            fullName: cred.user.displayName || emailPrefix,
+            email,
+            studentId: `STU-${cred.user.uid.slice(0, 6).toUpperCase()}`,
+            department: 'Computer Science',
+            role: 'student',
+            accountStatus: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await addDoc(collection(db, 'auditLogs'), {
+            actorUid: cred.user.uid,
+            actorRole: 'student',
+            action: 'USER_GOOGLE_REGISTERED',
+            targetType: 'user',
+            targetId: cred.user.uid,
+            metadata: { email },
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+          userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+        }
+
+        const data = userSnap.data();
+        if (!data) {
+          await signOut(auth);
+          throw new Error('User profile record not found.');
+        }
+        if (data.accountStatus !== 'active') {
+          await signOut(auth);
+          throw new Error('Your account is currently inactive or suspended.');
+        }
+
+        const verifiedRole: UserRole =
+          claimRole === 'admin' && data.role === 'admin' ? 'admin' : 'student';
+
+        if (opts?.expectedRole === 'admin' && verifiedRole !== 'admin') {
+          await signOut(auth);
+          throw new Error(
+            'Unauthorized: Administrator privileges verified via backend claims are required.'
+          );
+        }
+
+        return {
+          uid: cred.user.uid,
+          fullName: data.fullName,
+          email: data.email,
+          studentId: data.studentId,
+          department: data.department,
+          role: verifiedRole,
+          accountStatus: data.accountStatus,
+          emailVerified: cred.user.emailVerified,
+          createdAt: normalizeTimestamp(data.createdAt),
+          updatedAt: normalizeTimestamp(data.updatedAt),
+        };
+      } catch (err) {
+        throw mapFirebaseAuthError(err);
+      }
+    }
+
+    // Demo Sandbox fallback
+    const state = loadDemoState();
+    const targetRole = opts?.expectedRole ?? 'student';
+    const user = state.users.find((u) => u.role === targetRole && u.accountStatus === 'active');
+    if (!user) throw new Error('No active demo account available.');
     state.currentUserId = user.uid;
     saveDemoState(state);
     return user;
