@@ -183,15 +183,16 @@ export const StudentDashboardPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredExams.map((exam) => {
               const avail = getExamAvailability(exam, nowMs);
-              const activeAttempt = attempts.find(
-                (a) => a.examId === exam.examId && a.status === 'in_progress'
-              );
+              const examAttempts = attempts.filter((a) => a.examId === exam.examId);
+              const activeAttempt = examAttempts.find((a) => a.status === 'in_progress');
+              const usedAllAttempts =
+                !activeAttempt && examAttempts.length >= exam.settings.maxAttempts;
               return (
                 <Card key={exam.examId} className="flex flex-col justify-between">
                   <CardHeader className="pb-3">
                     <div className="flex items-center justify-between gap-2">
                       <Badge variant="outline">{exam.subject}</Badge>
-                      <StatusBadge status={avail} />
+                      <StatusBadge status={usedAllAttempts ? 'completed' : avail} />
                     </div>
                     <CardTitle className="pt-2 leading-snug">{exam.title}</CardTitle>
                     <CardDescription className="line-clamp-2">{exam.description}</CardDescription>
@@ -214,17 +215,27 @@ export const StudentDashboardPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <Button
-                      variant={avail === 'available' ? 'primary' : 'outline'}
-                      className="w-full"
-                      onClick={() => navigate(`/student/exams/${exam.examId}`)}
-                    >
-                      {activeAttempt
-                        ? 'Resume Examination'
-                        : avail === 'available'
-                        ? 'Start Examination'
-                        : 'View Details'}
-                    </Button>
+                    {usedAllAttempts ? (
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        onClick={() => navigate('/student/results')}
+                      >
+                        Completed · View Result
+                      </Button>
+                    ) : (
+                      <Button
+                        variant={avail === 'available' ? 'primary' : 'outline'}
+                        className="w-full"
+                        onClick={() => navigate(`/student/exams/${exam.examId}`)}
+                      >
+                        {activeAttempt
+                          ? 'Resume Examination'
+                          : avail === 'available'
+                          ? 'Start Examination'
+                          : 'View Details'}
+                      </Button>
+                    )}
                   </CardContent>
                 </Card>
               );

@@ -161,7 +161,7 @@ export const AdminExamWizardPage: React.FC = () => {
   }, [editExamId]);
 
   const validateStep = (targetStep: number): boolean => {
-    if (targetStep > 0 && step === 0) {
+    if (targetStep > 0 && step <= 0) {
       if (title.trim().length < 3 || description.trim().length < 5) {
         toast({
           title: 'Incomplete Basic Information',
@@ -171,7 +171,7 @@ export const AdminExamWizardPage: React.FC = () => {
         return false;
       }
     }
-    if (targetStep > 1 && step === 1) {
+    if (targetStep > 1 && step <= 1) {
       if (new Date(endTime).getTime() <= new Date(startTime).getTime()) {
         toast({
           title: 'Invalid Schedule',
@@ -846,6 +846,30 @@ export const AdminExamWizardPage: React.FC = () => {
               <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                 Warning: This examination currently has 0 questions. You may save it as a draft,
                 but at least 1 question is required to publish.
+              </div>
+            )}
+
+            {computedQuestionMarks > 0 && computedQuestionMarks !== totalMarks && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-slate-700">
+                <span>
+                  Question sum is <strong>{computedQuestionMarks} marks</strong>, while Exam Total
+                  Marks is set to <strong>{totalMarks}</strong>.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="bg-white"
+                  onClick={() => {
+                    setTotalMarks(computedQuestionMarks);
+                    if (passingMarks > computedQuestionMarks) {
+                      setPassingMarks(Math.ceil(computedQuestionMarks * 0.5));
+                    }
+                    toast({ title: `Total Marks synced to ${computedQuestionMarks}`, variant: 'success' });
+                  }}
+                >
+                  Sync Total Marks ({computedQuestionMarks})
+                </Button>
               </div>
             )}
 

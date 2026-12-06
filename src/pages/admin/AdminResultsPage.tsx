@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Eye, Send, EyeOff } from 'lucide-react';
+import { Download, Eye, Send, EyeOff, CheckCheck, RefreshCw } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -37,6 +37,8 @@ import { exportRowsToCsv } from '@/utils/csv';
 export const AdminResultsPage: React.FC = () => {
   const [results, setResults] = useState<ExamResult[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [processingAll, setProcessingAll] = useState(false);
   const [search, setSearch] = useState('');
   const [examFilter, setExamFilter] = useState('all');
   const [deptFilter, setDeptFilter] = useState('all');
@@ -45,17 +47,40 @@ export const AdminResultsPage: React.FC = () => {
 
   const loadData = async () => {
     await resultService.evaluatePendingSubmissions().catch(() => 0);
-    const [r, ex] = await Promise.all([
+    const [r, ex, subs] = await Promise.all([
       resultService.listResultsForAdmin(),
       examService.listExamsForAdmin(),
+      resultService.listSubmissionsForAdmin(),
     ]);
     setResults(r);
     setExams(ex);
+    setPendingCount(subs.filter((s) => s.evaluationStatus === 'pending').length);
   };
 
   useEffect(() => {
     loadData();
   }, []);
+
+  const handleEvaluateAndPublishAll = async () => {
+    setProcessingAll(true);
+    try {
+      const { evaluated, published } = await resultService.evaluateAndPublishAllResults();
+      toast({
+        title: 'All Student Results Ready',
+        description: `Evaluated ${evaluated} new submission(s) and published ${published} total result(s).`,
+        variant: 'success',
+      });
+      await loadData();
+    } catch (err) {
+      toast({
+        title: 'Unable to process results',
+        description: err instanceof Error ? err.message : 'Check permissions.',
+        variant: 'error',
+      });
+    } finally {
+      setProcessingAll(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
@@ -161,20 +186,39 @@ export const AdminResultsPage: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              variant="primary"
+              variant="success"
               size="sm"
-              onClick={() => handlePublishSelectedExam(true)}
+              onClick={handleEvaluateAndPublishAll}
+              disabled={processingAll}
             >
-              <Send className="h-4 w-4" />
-              Publish Selected Exam Results
+              <CheckCheck className="h-4 w-4" />
+              {processingAll
+                ? 'Evaluating & Publishing...'
+                : `Get & Publish All Results${pendingCount > 0 ? ` (${pendingCount} Pending)` : ''}`}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handlePublishSelectedExam(false)}
-            >
-              <EyeOff className="h-4 w-4" />
-              Unpublish
+            {examFilter !== 'all' && (
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handlePublishSelectedExam(true)}
+                >
+                  <Send className="h-4 w-4" />
+                  Publish Selected
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handlePublishSelectedExam(false)}
+                >
+                  <EyeOff className="h-4 w-4" />
+                  Unpublish
+                </Button>
+              </>
+            )}
+            <Button variant="outline" size="sm" onClick={loadData}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
             </Button>
             <Button variant="outline" size="sm" onClick={handleExportCsv}>
               <Download className="h-4 w-4" />

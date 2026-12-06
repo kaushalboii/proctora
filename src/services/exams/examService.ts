@@ -521,19 +521,47 @@ export const examService = {
           where('studentId', '==', studentUid)
         )
       );
-      const existing = attemptsSnap.docs.map((d) => d.data());
+      const existing = attemptsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as Array<
+        Record<string, any>
+      >;
       const inProgress = existing.find(
         (a) => a.status === 'in_progress' && a.deadline.toMillis() > nowMs
       );
       if (inProgress) {
         return {
-          attemptId: inProgress.attemptId,
+          attemptId: inProgress.attemptId ?? inProgress.id,
           deadlineMs: inProgress.deadline.toMillis(),
         };
       }
 
+      // Auto-finalize any expired in_progress attempt so saved answers are never lost
+      const expiredInProgress = existing.filter(
+        (a) => a.status === 'in_progress' && a.deadline.toMillis() <= nowMs
+      );
+      for (const exp of expiredInProgress) {
+        const expAttemptId = exp.attemptId ?? exp.id;
+        const subRef = doc(collection(firestore, 'submissions'));
+        const expBatch = writeBatch(firestore);
+        expBatch.update(doc(firestore, 'examAttempts', expAttemptId), {
+          status: 'auto_submitted',
+          submissionId: subRef.id,
+          submittedAt: serverTimestamp(),
+        });
+        expBatch.set(subRef, {
+          submissionId: subRef.id,
+          attemptId: expAttemptId,
+          examId,
+          studentId: studentUid,
+          answers: exp.answers ?? {},
+          evaluationStatus: 'pending',
+          isAutoSubmit: true,
+          submittedAt: serverTimestamp(),
+        });
+        await expBatch.commit().catch(() => {});
+      }
+
       if (existing.length >= exam.settings.maxAttempts) {
-        throw new Error('Maximum allowed attempts reached for this examination.');
+        throw new Error('This examination can only be attempted once and has already been used.');
       }
 
       const deadlineMs = Math.min(nowMs + exam.duration * 60 * 1000, endMs);

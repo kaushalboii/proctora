@@ -141,9 +141,10 @@ export const resultService = {
 
       qSnap.docs.forEach((qd) => {
         const q = qd.data() as QuestionItem;
+        const qId = q.questionId || qd.id;
         const marks = Number(q.marks ?? 1);
         totalMarks += marks;
-        const sel = answers[q.questionId];
+        const sel = answers[qId];
         if (sel === undefined || sel === null) {
           unansweredCount += 1;
         } else if (sel === q.correctAnswer) {
@@ -188,7 +189,114 @@ export const resultService = {
       evaluated += 1;
     }
 
+    // Recompute aggregate stats on affected exams so dashboard charts reflect live Firestore scores
+    const affectedExamIds = Array.from(new Set(pendingSnap.docs.map((d) => String(d.data().examId))));
+    for (const exId of affectedExamIds) {
+      const exResSnap = await getDocs(
+        query(collection(firestore, 'results'), where('examId', '==', exId))
+      );
+      if (!exResSnap.empty) {
+        const count = exResSnap.size;
+        const avg =
+          exResSnap.docs.reduce((s, d) => s + Number(d.data().percentage ?? 0), 0) / count;
+        const passRate =
+          (exResSnap.docs.filter((d) => d.data().resultStatus === 'pass').length / count) * 100;
+        await writeBatch(firestore)
+          .update(doc(firestore, 'exams', exId), {
+            stats: {
+              submissionCount: count,
+              averagePercentage: Number(avg.toFixed(1)),
+              passRate: Number(passRate.toFixed(1)),
+            },
+          })
+          .commit()
+          .catch(() => {});
+      }
+    }
+
     return evaluated;
+  },
+
+  /**
+   * One-click action for Administrators:
+   * Evaluates ALL pending student submissions against pre-aligned answer keys AND publishes ALL results across all exams.
+   */
+  async evaluateAndPublishAllResults(): Promise<{ evaluated: number; published: number }> {
+    if (isFirebaseConfigured && db) {
+      const firestore = db;
+      const evaluated = await this.evaluatePendingSubmissions();
+
+      if (useCloudFunctions && functions) {
+        // Also ensure all exams with results are published via Cloud Function
+        const allResSnap = await getDocs(collection(firestore, 'results'));
+        const unpublishedExamIds = Array.from(
+          new Set(
+            allResSnap.docs
+              .filter((d) => !d.data().published)
+              .map((d) => String(d.data().examId))
+          )
+        );
+        const fn = httpsCallable<{ examId: string; published: boolean }, { count: number }>(
+          functions,
+          'publishResults'
+        );
+        let pubCount = 0;
+        for (const examId of unpublishedExamIds) {
+          const r = await fn({ examId, published: true });
+          pubCount += r.data.count;
+        }
+        return { evaluated, published: pubCount || allResSnap.size };
+      }
+
+      const [allResultsSnap, allExamsSnap] = await Promise.all([
+        getDocs(collection(firestore, 'results')),
+        getDocs(collection(firestore, 'exams')),
+      ]);
+
+      const batch = writeBatch(firestore);
+      let publishedCount = 0;
+      allResultsSnap.docs.forEach((d) => {
+        publishedCount += 1;
+        if (!d.data().published) {
+          batch.update(d.ref, {
+            published: true,
+            publishedAt: serverTimestamp(),
+          });
+        }
+      });
+
+      allExamsSnap.docs.forEach((d) => {
+        if (!d.data().resultsPublished) {
+          batch.update(d.ref, {
+            resultsPublished: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
+      await batch.commit();
+      return { evaluated, published: publishedCount };
+    }
+
+    // Demo Sandbox
+    const state = loadDemoState();
+    const nowIso = new Date().toISOString();
+    let count = 0;
+    state.results = state.results.map((r) => {
+      count += 1;
+      return r.published ? r : { ...r, published: true, publishedAt: nowIso };
+    });
+    state.exams = state.exams.map((e) => ({ ...e, resultsPublished: true }));
+    appendDemoAuditLog(state, {
+      actorUid: state.currentUserId ?? 'admin-demo-001',
+      actorRole: 'admin',
+      action: 'ALL_RESULTS_PUBLISHED',
+      targetType: 'result',
+      targetId: 'all',
+      metadata: { count },
+    });
+    saveDemoState(state);
+    return { evaluated: 0, published: count };
   },
 
   async publishExamResults(examId: string, published: boolean): Promise<number> {

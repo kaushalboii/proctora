@@ -133,11 +133,24 @@ export const AdminDashboardPage: React.FC = () => {
     avgScore: Number((d.totalPct / d.count).toFixed(1)),
   }));
 
-  const examActivityData = exams.slice(0, 6).map((e) => ({
-    name: e.title.length > 16 ? `${e.title.slice(0, 14)}…` : e.title,
-    submissions: e.stats?.submissionCount ?? 0,
-    passRate: e.stats?.passRate ?? 0,
-  }));
+  const examActivityData = exams.slice(0, 6).map((e) => {
+    const liveSubCount = submissions.filter((s) => s.examId === e.examId).length;
+    const examResults = results.filter((r) => r.examId === e.examId);
+    const livePassRate =
+      examResults.length > 0
+        ? Number(
+            (
+              (examResults.filter((r) => r.resultStatus === 'pass').length / examResults.length) *
+              100
+            ).toFixed(1)
+          )
+        : e.stats?.passRate ?? 0;
+    return {
+      name: e.title.length > 16 ? `${e.title.slice(0, 14)}…` : e.title,
+      submissions: liveSubCount > 0 ? liveSubCount : e.stats?.submissionCount ?? 0,
+      passRate: livePassRate,
+    };
+  });
 
   return (
     <AppShell

@@ -16,7 +16,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { useAuth } from '@/contexts/AuthContext';
 import { examService } from '@/services/exams/examService';
-import { Exam, SUBJECTS } from '@/types';
+import { Exam, ExamAttempt, SUBJECTS } from '@/types';
 import { formatDateTime } from '@/utils/format';
 import { getExamAvailability } from './StudentDashboardPage';
 
@@ -24,6 +24,7 @@ export const StudentExamsPage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [exams, setExams] = useState<Exam[]>([]);
+  const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [availFilter, setAvailFilter] = useState('all');
@@ -32,9 +33,14 @@ export const StudentExamsPage: React.FC = () => {
   const loadExams = () => {
     if (!user) return;
     setLoadError(null);
-    examService
-      .listExamsForStudent(user.uid, user.department)
-      .then(setExams)
+    Promise.all([
+      examService.listExamsForStudent(user.uid, user.department),
+      examService.listAttemptsForStudent(user.uid),
+    ])
+      .then(([ex, att]) => {
+        setExams(ex);
+        setAttempts(att);
+      })
       .catch((err) => setLoadError(err instanceof Error ? err.message : 'Unable to load exams.'));
   };
 
@@ -101,12 +107,16 @@ export const StudentExamsPage: React.FC = () => {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((exam) => {
             const avail = getExamAvailability(exam);
+            const examAttempts = attempts.filter((a) => a.examId === exam.examId);
+            const activeAttempt = examAttempts.find((a) => a.status === 'in_progress');
+            const usedAllAttempts =
+              !activeAttempt && examAttempts.length >= exam.settings.maxAttempts;
             return (
               <Card key={exam.examId} className="flex flex-col justify-between">
                 <CardHeader>
                   <div className="flex items-center justify-between gap-2">
                     <Badge variant="primary">{exam.subject}</Badge>
-                    <StatusBadge status={avail} />
+                    <StatusBadge status={usedAllAttempts ? 'completed' : avail} />
                   </div>
                   <CardTitle className="pt-2">{exam.title}</CardTitle>
                   <CardDescription className="line-clamp-2">{exam.description}</CardDescription>
@@ -120,13 +130,27 @@ export const StudentExamsPage: React.FC = () => {
                     <p>Opens: {formatDateTime(exam.startTime)}</p>
                     <p>Closes: {formatDateTime(exam.endTime)}</p>
                   </div>
-                  <Button
-                    variant={avail === 'available' ? 'primary' : 'outline'}
-                    className="w-full"
-                    onClick={() => navigate(`/student/exams/${exam.examId}`)}
-                  >
-                    {avail === 'available' ? 'Open Briefing & Start' : 'View Briefing'}
-                  </Button>
+                  {usedAllAttempts ? (
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      onClick={() => navigate('/student/results')}
+                    >
+                      Completed (1/1) · View Result
+                    </Button>
+                  ) : (
+                    <Button
+                      variant={avail === 'available' ? 'primary' : 'outline'}
+                      className="w-full"
+                      onClick={() => navigate(`/student/exams/${exam.examId}`)}
+                    >
+                      {activeAttempt
+                        ? 'Resume Examination'
+                        : avail === 'available'
+                        ? 'Open Briefing & Start'
+                        : 'View Briefing'}
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             );

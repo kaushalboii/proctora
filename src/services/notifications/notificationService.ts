@@ -1,4 +1,4 @@
-import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '@/services/firebase/config';
 import { examService } from '@/services/exams/examService';
 import { resultService } from '@/services/results/resultService';
@@ -106,16 +106,24 @@ export const notificationService = {
 
         if (isFirebaseConfigured && db) {
           const stuSnap = await getDocs(
-            query(
-              collection(db, 'users'),
-              where('role', '==', 'student'),
-              orderBy('createdAt', 'desc'),
-              limit(3)
-            )
+            query(collection(db, 'users'), where('role', '==', 'student'))
           ).catch(() => null);
-          stuSnap?.docs.forEach((d) => {
-            const u = d.data();
-            const id = `admin_stu_${d.id}`;
+          const sortedStudents = (stuSnap?.docs ?? [])
+            .map((d) => ({ id: d.id, data: d.data() }))
+            .sort((a, b) => {
+              const ta =
+                typeof a.data.createdAt?.toMillis === 'function'
+                  ? a.data.createdAt.toMillis()
+                  : 0;
+              const tb =
+                typeof b.data.createdAt?.toMillis === 'function'
+                  ? b.data.createdAt.toMillis()
+                  : 0;
+              return tb - ta;
+            })
+            .slice(0, 3);
+          sortedStudents.forEach(({ id: docId, data: u }) => {
+            const id = `admin_stu_${docId}`;
             items.push({
               id,
               title: 'Registered Student',

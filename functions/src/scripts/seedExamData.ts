@@ -537,7 +537,7 @@ async function main() {
         assignedStudentIds: [],
         assignedDepartments: [dept],
         settings: {
-          maxAttempts: 3,
+          maxAttempts: 1,
           negativeMarking: 0,
           randomizeQuestions: false,
           resultPublication: 'immediate',

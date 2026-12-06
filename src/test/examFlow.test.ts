@@ -93,4 +93,68 @@ describe('PROCTORA Core Security & Assessment Workflows', () => {
       })
     ).rejects.toThrow(/deactivated/i);
   });
+
+  it('enforces single-attempt exams and supports 1-click evaluateAndPublishAllResults', async () => {
+    const student = await authService.login({
+      email: 'student@proctora.edu',
+      password: 'Student@123',
+      expectedRole: 'student',
+    });
+
+    const examId = await examService.createExam({
+      title: 'Single Attempt Verification Exam',
+      description: 'Tests 1-attempt restriction and 1-click publish all.',
+      subject: 'Cloud Computing & Architecture',
+      department: 'Computer Science',
+      instructions: 'One attempt only.',
+      duration: 20,
+      totalMarks: 5,
+      passingMarks: 5,
+      startTime: new Date(Date.now() - 60000).toISOString(),
+      endTime: new Date(Date.now() + 3600000).toISOString(),
+      status: 'published',
+      assignmentMode: 'all',
+      assignedStudentIds: [],
+      assignedDepartments: [],
+      settings: {
+        maxAttempts: 1,
+        negativeMarking: 0,
+        randomizeQuestions: false,
+        resultPublication: 'manual',
+        showAnswersAfterPublish: true,
+      },
+      questions: [
+        {
+          questionId: 'single-q1',
+          subject: 'Cloud Computing & Architecture',
+          topic: 'Security',
+          difficulty: 'easy',
+          questionText: 'Where should answer keys be stored?',
+          options: ['Browser JS', 'Admin-only collection', 'URL params', 'CSS'],
+          correctAnswer: 1,
+          marks: 5,
+          explanation: 'Admin-only collection.',
+          order: 0,
+        },
+      ],
+    });
+
+    const { attemptId } = await examService.startExam(examId, student.uid);
+    await examService.submitExam(attemptId, student.uid, { 'single-q1': 1 }, false);
+
+    // Second attempt must be blocked
+    await expect(examService.startExam(examId, student.uid)).rejects.toThrow(/attempts reached/i);
+
+    // Before 1-click publish, student does not see manual result
+    const beforePub = await resultService.listResultsForStudent(student.uid);
+    expect(beforePub.some((r) => r.examId === examId)).toBe(false);
+
+    // Admin clicks 1-click Evaluate & Publish All Results
+    await resultService.evaluateAndPublishAllResults();
+    const afterPub = await resultService.listResultsForStudent(student.uid);
+    const matched = afterPub.find((r) => r.examId === examId);
+    expect(matched).toBeDefined();
+    expect(matched?.obtainedMarks).toBe(5);
+    expect(matched?.resultStatus).toBe('pass');
+  });
 });

@@ -474,6 +474,19 @@ export async function seedStarterExamSuite(): Promise<{
   const startIso = new Date(now - 60 * 60 * 1000).toISOString();
   const endIso = new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
 
+  // Enforce 1 attempt on any previously seeded starter exams
+  for (const ex of existingExams) {
+    if (
+      (ex.title.endsWith('— Core Assessment') ||
+        ex.title === 'PROCTORA Institutional Benchmark Test (All Departments)') &&
+      ex.settings.maxAttempts !== 1
+    ) {
+      await examService.updateExam(ex.examId, {
+        settings: { ...ex.settings, maxAttempts: 1 },
+      });
+    }
+  }
+
   // Create 1 published live assessment (5 questions = 25 marks) for EACH of the 6 departments
   for (const dept of DEPARTMENTS) {
     const deptTitle = `${dept} — Core Assessment`;
@@ -487,7 +500,7 @@ export async function seedStarterExamSuite(): Promise<{
       subject: deptQuestions[0]?.subject ?? 'General',
       department: dept,
       instructions:
-        'Read every question carefully. Your selected answers autosave continuously. Click Submit Exam when finished.',
+        'Read every question carefully. This assessment may be attempted only once. Your selected answers autosave continuously.',
       duration: 30,
       totalMarks: deptQuestions.reduce((s, q) => s + q.marks, 0),
       passingMarks: 15,
@@ -498,7 +511,7 @@ export async function seedStarterExamSuite(): Promise<{
       assignedStudentIds: [],
       assignedDepartments: [dept],
       settings: {
-        maxAttempts: 3,
+        maxAttempts: 1,
         negativeMarking: 0,
         randomizeQuestions: false,
         resultPublication: 'immediate',
@@ -526,7 +539,7 @@ export async function seedStarterExamSuite(): Promise<{
       subject: 'Cloud Computing & Architecture',
       department: 'Computer Science',
       instructions:
-        'Open to all registered students across all departments. Answers autosave automatically.',
+        'Open to all registered students across all departments (1 attempt allowed). Answers autosave automatically.',
       duration: 30,
       totalMarks: onePerDept.reduce((s, q) => s + q.marks, 0),
       passingMarks: 15,
@@ -537,7 +550,7 @@ export async function seedStarterExamSuite(): Promise<{
       assignedStudentIds: [],
       assignedDepartments: [],
       settings: {
-        maxAttempts: 3,
+        maxAttempts: 1,
         negativeMarking: 0,
         randomizeQuestions: false,
         resultPublication: 'immediate',

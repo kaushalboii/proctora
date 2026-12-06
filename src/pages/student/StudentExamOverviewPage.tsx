@@ -183,9 +183,16 @@ export const StudentExamOverviewPage: React.FC = () => {
                 </span>
               </div>
             ) : maxAttemptsReached ? (
-              <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>You have used all permitted attempts for this examination.</span>
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>
+                    You have completed this examination ({attemptsUsed}/{exam.settings.maxAttempts} attempt used). Each test can only be taken once.
+                  </span>
+                </div>
+                <Button asChild variant="outline" className="w-full">
+                  <Link to="/student/results">View My Results</Link>
+                </Button>
               </div>
             ) : (
               <Button
