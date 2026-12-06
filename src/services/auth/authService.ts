@@ -72,10 +72,9 @@ export const authService = {
     if (isFirebaseConfigured && auth && db) {
       try {
         const cred = await createUserWithEmailAndPassword(auth, payload.email, payload.password);
-        await updateProfile(cred.user, { displayName: payload.fullName });
-        await sendEmailVerification(cred.user).catch(() => {});
 
         if (useCloudFunctions && functions) {
+          await updateProfile(cred.user, { displayName: payload.fullName }).catch(() => {});
           const initFn = httpsCallable(functions, 'initializeUserProfile');
           await initFn({
             fullName: payload.fullName,
@@ -85,7 +84,7 @@ export const authService = {
           });
           await cred.user.getIdToken(true);
         } else {
-          // Free Spark Plan path: initialize student doc directly (rules enforce role == 'student')
+          // Free Spark Plan path: initialize student doc immediately (rules enforce role == 'student')
           await setDoc(doc(db, 'users', cred.user.uid), {
             uid: cred.user.uid,
             fullName: payload.fullName,
@@ -97,6 +96,7 @@ export const authService = {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          await updateProfile(cred.user, { displayName: payload.fullName }).catch(() => {});
           await addDoc(collection(db, 'auditLogs'), {
             actorUid: cred.user.uid,
             actorRole: 'student',
@@ -107,6 +107,8 @@ export const authService = {
             createdAt: serverTimestamp(),
           }).catch(() => {});
         }
+
+        await sendEmailVerification(cred.user).catch(() => {});
 
         const userDoc = await getDoc(doc(db, 'users', cred.user.uid));
         const d = userDoc.data() ?? {};
